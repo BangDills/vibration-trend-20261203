@@ -158,6 +158,10 @@ def solve(t, v):
         if 2 <= k <= 5 and ta[-1] - 0.5 * (ta[nA - k - 1] + ta[nA - k]) < 7.0:
             if med(ya[nA - k:]) - base_c >= marg_c and ya[-1] > ya[nA - k] - 0.5 * marg_c:
                 return 'insufficient_data', None
+    # an evident but unconfirmable upward departure is ambiguous
+    h = max(3, nA // 4)
+    if med(ya[-h:]) - med(ya[:max(3, nA // 10)]) > 0.35:
+        return 'insufficient_data', None
     return 'no_change', None
 
 
