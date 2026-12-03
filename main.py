@@ -11,17 +11,27 @@ def med(a):
     return b[n >> 1] if n & 1 else 0.5 * (b[(n >> 1) - 1] + b[n >> 1])
 
 
+def qtl(a, p):
+    b = sorted(a)
+    return b[min(len(b) - 1, int(p * (len(b) - 1) + 0.5))]
+
+
 def solve(t, v):
     n = len(t)
     if n < 15:
         return 'insufficient_data', None
     L = [math.log(x) for x in v]
-    # floor / inactive readings sit well below the operating level
-    thr = min(L) + math.log(3.5)
-    low = [x for x in L if x <= thr]
-    high = [x for x in L if x > thr]
-    floor_ok = bool(high) and min(high) >= med(low) + math.log(1.8)
-    if floor_ok:
+
+    # inactive floor readings: a wide empty stretch above the lowest cluster
+    s = sorted(L)
+    m = max(2, int(0.7 * n))
+    gi, gg = -1, 0.0
+    for i in range(1, m):
+        g = s[i] - s[i - 1]
+        if g > gg:
+            gi, gg = i, g
+    if gg >= 0.9:
+        thr = 0.5 * (s[gi - 1] + s[gi])
         act = [i for i in range(n) if L[i] > thr]
     else:
         act = list(range(n))
@@ -32,123 +42,89 @@ def solve(t, v):
         return 'insufficient_data', None
 
     d = [ya[i + 1] - ya[i] for i in range(nA - 1)]
-    sig = 1.4826 * med([abs(x - med(d)) for x in d]) / math.sqrt(2.0)
-    sig = min(max(sig, 0.02), 0.30)
+    md = med(d)
+    sig = min(max(1.4826 * med([abs(x - md) for x in d]) / math.sqrt(2.0), 0.02), 0.30)
 
-    J = max(6, min(20, nA // 6))
-    ch = []
-    for j in range(J):
-        s = j * nA // J
-        e = (j + 1) * nA // J
-        ch.append((s, e))
-    lev = [med(ya[s:e]) for s, e in ch]
+    J = min(60, max(8, nA // 5))
+    ch = [(j * nA // J, (j + 1) * nA // J) for j in range(J)]
+    lev = [qtl(ya[s0:e0], 0.65) for s0, e0 in ch]
+    tm = [med(ta[s0:e0]) for s0, e0 in ch]
+    csz = [e0 - s0 for s0, e0 in ch]
+    lsig = med([sig / math.sqrt(c) for c in csz])
 
-    def lvl(sub):
-        return med(sub)
+    def ok_split(j):
+        s0 = ch[j][0]
+        return (s0 >= 6 and ta[s0 - 1] - ta[0] >= 10.0
+                and nA - s0 >= 7 and ta[-1] - ta[s0] >= 14.0)
 
-    best_spike = None
+    spike = None
     for i in range(1, J - 2):
         for j in range(i, J - 2):
-            s0 = ch[i][0]
+            if not ok_split(i):
+                continue
             e0 = ch[j][1]
-            n1 = s0
-            n2 = nA - e0
-            if n1 < 6 or ta[s0 - 1] - ta[0] < 10.0:
+            if nA - e0 < 7 or ta[-1] - ta[e0] < 14.0:
                 continue
-            if n2 < 7 or ta[-1] - ta[e0] < 14.0:
+            if e0 - ch[i][0] < 4 or ta[e0 - 1] - ta[ch[i][0]] < 2.0:
                 continue
-            if e0 - s0 < 4 or ta[e0 - 1] - ta[s0] < 2.0:
-                continue
-            pl = lvl(lev[:i])
-            bl = lvl(lev[i:j + 1])
-            ql = lvl(lev[j + 1:])
+            pl = med(lev[:i])
+            bl = med(lev[i:j + 1])
+            ql = med(lev[j + 1:])
             elev = bl - max(pl, ql)
-            if elev < max(0.22, 1.8 * sig):
+            if elev < max(0.20, 1.2 * sig):
                 continue
             if abs(ql - pl) > 0.65 * (bl - pl):
                 continue
-            z = elev / (sig * math.sqrt(1.0 / (e0 - s0) + 1.0 / n1))
-            if z < 4.0:
-                continue
-            if best_spike is None or z > best_spike[0]:
-                best_spike = (z, s0, e0, pl, bl, ql)
+            z = elev / (sig * math.sqrt(1.0 / (e0 - ch[i][0]) + 1.0 / ch[i][0]))
+            if z >= 4.0 and (spike is None or z > spike[0]):
+                spike = (z, ch[i][0], e0, pl, bl, ql)
 
-    if best_spike is not None:
-        z, s0, e0, pl, bl, ql = best_spike
-        if med(ya[s0:e0][len(ya[s0:e0]) // 2:]) < med(ya[s0:e0][:len(ya[s0:e0]) // 2]) - 0.6 * (bl - pl):
-            best_spike = None
+    if spike is not None:
+        z, s0, e0, pl, bl, ql = spike
+        half = (e0 - s0) // 2
+        if med(ya[s0 + half:e0]) >= med(ya[s0:s0 + half]) - 0.6 * (bl - pl):
+            thr_o = pl + max(0.3 * (bl - pl), 2.0 * sig, 0.10)
+            for k in range(max(0, s0 - 2), nA - 2):
+                if med(ya[k:k + 3]) > thr_o:
+                    return 'spike_recovery', ta[k]
 
-    if best_spike is not None:
-        z, s0, e0, pl, bl, ql = best_spike
-        thr_o = pl + max(0.3 * (bl - pl), 2.0 * sig, 0.10)
-        onset = None
-        for k in range(max(0, s0 - 2), nA - 2):
-            if med(ya[k:k + 3]) > thr_o:
-                onset = ta[k]
-                break
-        if onset is not None:
-            return 'spike_recovery', onset
-
-    best2 = None
+    best = None
     for j in range(1, J):
-        s0 = ch[j][0]
-        n1 = s0
-        n2 = nA - s0
-        if n1 < 6 or ta[s0 - 1] - ta[0] < 10.0:
+        if not ok_split(j):
             continue
-        if n2 < 7 or ta[-1] - ta[s0] < 14.0:
-            continue
-        a = lvl(lev[:j])
-        b = lvl(lev[j:])
+        a = med(lev[:j])
+        b = med(lev[j:])
         dd = b - a
         if dd < 0.15:
             continue
-        z = dd / (sig * math.sqrt(1.0 / n1 + 1.0 / n2))
-        if z < 4.0:
-            continue
-        if best2 is None or z * dd > best2[0]:
-            best2 = (z * dd, s0, a, dd)
+        z = dd / (sig * math.sqrt(1.0 / ch[j][0] + 1.0 / (nA - ch[j][0])))
+        if z >= 4.0 and (best is None or z * dd > best[0]):
+            best = (z * dd, j, a, dd)
 
-    if best2 is not None:
-        _, s0, a, dd = best2
-        pT = ta[s0:]
-        pY = ya[s0:]
-        n2 = len(pT)
-        mt = sum(pT) / n2
-        my = sum(pY) / n2
-        sxx = sum((x - mt) ** 2 for x in pT)
-        sxy = sum((pT[k] - mt) * (pY[k] - my) for k in range(n2))
-        slope = sxy / sxx if sxx > 0 else 0.0
-        res = [pY[k] - (my + slope * (pT[k] - mt)) for k in range(n2)]
-        sres = math.sqrt(sum(x * x for x in res) / max(1, n2 - 2))
-        tstat = slope / (sres / math.sqrt(sxx)) if sres > 0 and sxx > 0 else 0.0
-        k3 = max(2, n2 // 3)
-        q_end = med(pY[-k3:])
-        q_mid = med(pY[-2 * k3:-k3]) if n2 >= 2 * k3 + 1 else med(pY[:k3])
-        jj = [k for k in range(J) if ch[k][0] == s0][0]
-        rise = (tstat > 2.5 and q_end - q_mid > max(0.12, 2.0 * sig)
-                and q_end > max(lev[jj:]) - 0.30)
-        if rise:
-            base = med(ya[:max(5, nA // 5)])
-            d_tot = med(ya[-max(3, nA // 6):]) - base
-            thr_o = base + max(0.25, 0.15 * d_tot)
-            onset = None
-            for k in range(0, nA - 4):
-                if med(ya[k:k + 5]) > thr_o:
-                    onset = ta[k]
-                    break
-            if onset is not None:
-                return 'sustained_rise', onset
-        base = a
-        thr_o = base + max(0.2 * dd, 2.5 * sig, 0.10)
-        jj = [k for k in range(J) if ch[k][0] == s0][0]
-        onset = None
-        for k in range(max(0, ch[max(0, jj - 1)][0] - 1), nA - 2):
-            if med(ya[k:k + 3]) > thr_o:
-                onset = ta[k]
+    if best is not None:
+        _, j, a, dd = best
+        margin = max(0.15, 2.0 * lsig)
+        d0 = j
+        for k in range(max(0, j - 3), J):
+            if lev[k] > a + margin:
+                d0 = k
                 break
-        if onset is not None:
-            return 'step_stable', onset
+        p = lev[d0:]
+        k2 = min(2, len(p) // 2)
+        rise = (len(p) >= 3 and p[-1] >= max(p) - 0.10
+                and med(p[-k2:]) - med(p[:k2]) > max(0.15, 2.5 * lsig))
+        k3 = max(2, (nA - ch[d0][0]) // 4)
+        if rise:
+            base = a
+            d_tot = med(ya[-k3:]) - base
+            thr_o = base + max(0.18, 0.12 * d_tot)
+            for k in range(max(0, ch[max(0, d0 - 2)][0] - 1), nA - 4):
+                if med(ya[k:k + 5]) > thr_o:
+                    return 'sustained_rise', ta[k]
+        thr_o = a + max(0.25 * dd, 2.5 * sig, 0.08)
+        for k in range(max(0, ch[max(0, d0 - 2)][0] - 1), nA - 2):
+            if med(ya[k:k + 3]) > thr_o:
+                return 'step_stable', ta[k]
 
     # rule C: a clear upward departure only at the very end
     if nA >= 10:
