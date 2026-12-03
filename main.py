@@ -120,7 +120,6 @@ def solve(t, v):
         base = med(pre)
         spre = 1.4826 * med([abs(x - base) for x in pre])
         p = lev[d0:]
-        k2 = min(2, len(p) // 2)
         q = ya[ch[d0][0]:]
         n2 = len(q)
         if n2 >= 4:
@@ -133,8 +132,13 @@ def solve(t, v):
             tstat = sxy / sxx / (sres / math.sqrt(sxx)) if sres > 0 and sxx > 0 else 0.0
         else:
             tstat = 0.0
-        rise = (len(p) >= 3 and p[-1] >= max(p) - 0.15
-                and med(p[-k2:]) - med(p[:k2]) > max(0.12, 2.5 * lsig)
+        m3 = max(1, n2 // 3)
+        q3 = med(q[-m3:])
+        q2 = med(q[-2 * m3:-m3]) if n2 >= 2 * m3 else med(q[:m3])
+        rise = (len(p) >= 3 and q3 >= max(p) - 0.45
+                and q3 - q2 > max(0.10, 2.0 * lsig)
+                and tstat > 2.0) or (len(p) >= 3 and p[-1] >= max(p) - 0.15
+                and med(p[-2:]) - med(p[:2]) > max(0.12, 2.5 * lsig)
                 and tstat > 2.5)
         start = max(0, ch[max(0, d0 - 2)][0] - 1)
         if rise:
