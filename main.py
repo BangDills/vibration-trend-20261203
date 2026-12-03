@@ -61,6 +61,11 @@ def solve(t, v):
     def ok_pre(i):
         return ch[i][0] >= 6 and ta[ch[i][0] - 1] - ta[0] >= 10.0
 
+    def out(label, k):
+        if k >= 6 and ta[k - 1] - ta[0] >= 10.0 and nA - k >= 7 and ta[-1] - ta[k] >= 14.0:
+            return label, ta[k]
+        return 'insufficient_data', None
+
     spike = None
     for i in range(1, J - 2):
         if not ok_pre(i):
@@ -93,7 +98,7 @@ def solve(t, v):
             thr = pl + max(0.3 * elev, 2.0 * sig, 0.10)
             for k in range(a, b + 1):
                 if med(ya[k:k + 3]) > thr:
-                    return 'spike_recovery', ta[k]
+                    return out('spike_recovery', k)
 
     best = None
     for j in range(1, J):
@@ -136,12 +141,12 @@ def solve(t, v):
             thr = base + max(0.10, 1.2 * spre, 0.08 * (med(ya[-max(3, nA // 6):]) - base))
             for k in range(start, nA - 4):
                 if med(ya[k:k + 5]) > thr:
-                    return 'sustained_rise', ta[k]
+                    return out('sustained_rise', k)
         dd = med(p) - base
         thr = base + max(0.25 * dd, 2.5 * sig, 0.08)
         for k in range(start, nA - 2):
             if med(ya[k:k + 3]) > thr:
-                return 'step_stable', ta[k]
+                return out('step_stable', k)
 
     # rule C: a clear upward departure only at the very end
     if nA >= 10:
