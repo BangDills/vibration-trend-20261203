@@ -31,8 +31,7 @@ def solve(t, v):
         if g > gg:
             gi, gg = i, g
     if gg >= 0.9:
-        thr = 0.5 * (s[gi - 1] + s[gi])
-        act = [i for i in range(n) if L[i] > thr]
+        act = [i for i in range(n) if L[i] > 0.5 * (s[gi - 1] + s[gi])]
     else:
         act = list(range(n))
     ta = [t[i] for i in act]
@@ -48,20 +47,25 @@ def solve(t, v):
     J = min(60, max(8, nA // 5))
     ch = [(j * nA // J, (j + 1) * nA // J) for j in range(J)]
     lev = [qtl(ya[s0:e0], 0.65) for s0, e0 in ch]
-    tm = [med(ta[s0:e0]) for s0, e0 in ch]
-    csz = [e0 - s0 for s0, e0 in ch]
-    lsig = med([sig / math.sqrt(c) for c in csz])
+    lsig = med([sig / math.sqrt(e0 - s0) for s0, e0 in ch])
+    base = min(med(lev[:max(2, J // 4)]), qtl(lev, 0.35))
+    marg = max(0.20, 2.5 * lsig)
 
-    def ok_split(j):
-        s0 = ch[j][0]
-        return (s0 >= 6 and ta[s0 - 1] - ta[0] >= 10.0
-                and nA - s0 >= 7 and ta[-1] - ta[s0] >= 14.0)
+    # first chunk of a sustained upward departure
+    d0 = None
+    for k in range(1, J):
+        if lev[k] > base + marg and (k + 1 >= J or lev[k + 1] > base + marg):
+            d0 = k
+            break
+
+    def ok_pre(i):
+        return ch[i][0] >= 6 and ta[ch[i][0] - 1] - ta[0] >= 10.0
 
     spike = None
     for i in range(1, J - 2):
+        if not ok_pre(i):
+            continue
         for j in range(i, J - 2):
-            if not ok_split(i):
-                continue
             e0 = ch[j][1]
             if nA - e0 < 7 or ta[-1] - ta[e0] < 14.0:
                 continue
@@ -77,64 +81,77 @@ def solve(t, v):
                 continue
             z = elev / (sig * math.sqrt(1.0 / (e0 - ch[i][0]) + 1.0 / ch[i][0]))
             if z >= 4.0 and (spike is None or z > spike[0]):
-                spike = (z, ch[i][0], e0, pl, bl, ql)
+                spike = (z, ch[i][0], e0 + e0 - ch[j][0], pl, bl)
 
     if spike is not None:
-        z, s0, e0, pl, bl, ql = spike
-        half = (e0 - s0) // 2
-        if med(ya[s0 + half:e0]) >= med(ya[s0:s0 + half]) - 0.6 * (bl - pl):
-            thr_o = pl + max(0.3 * (bl - pl), 2.0 * sig, 0.10)
-            for k in range(max(0, s0 - 2), nA - 2):
-                if med(ya[k:k + 3]) > thr_o:
+        z, s0, e0, pl, bl = spike
+        elev = bl - pl
+        th = pl + 0.45 * elev
+        hi = [k for k in range(s0, min(nA, e0)) if ya[k] > th]
+        a, b = hi[0], hi[-1]
+        if len(hi) >= 4 and ta[b] - ta[a] >= 2.0 and b < nA - 1:
+            thr = pl + max(0.3 * elev, 2.0 * sig, 0.10)
+            for k in range(a, b + 1):
+                if med(ya[k:k + 3]) > thr:
                     return 'spike_recovery', ta[k]
 
     best = None
     for j in range(1, J):
-        if not ok_split(j):
+        if not ok_pre(j):
+            continue
+        s0 = ch[j][0]
+        if nA - s0 < 7 or ta[-1] - ta[s0] < 14.0:
             continue
         a = med(lev[:j])
-        b = med(lev[j:])
-        dd = b - a
+        dd = med(lev[j:]) - a
         if dd < 0.15:
             continue
-        z = dd / (sig * math.sqrt(1.0 / ch[j][0] + 1.0 / (nA - ch[j][0])))
+        z = dd / (sig * math.sqrt(1.0 / s0 + 1.0 / (nA - s0)))
         if z >= 4.0 and (best is None or z * dd > best[0]):
-            best = (z * dd, j, a, dd)
+            best = (z * dd, j, dd)
 
-    if best is not None:
-        _, j, a, dd = best
-        margin = max(0.15, 2.0 * lsig)
-        d0 = j
-        for k in range(max(0, j - 3), J):
-            if lev[k] > a + margin:
-                d0 = k
-                break
+    if best is not None and d0 is not None:
+        pre = ya[:ch[d0][0]]
+        base = med(pre)
+        spre = 1.4826 * med([abs(x - base) for x in pre])
         p = lev[d0:]
         k2 = min(2, len(p) // 2)
-        rise = (len(p) >= 3 and p[-1] >= max(p) - 0.10
-                and med(p[-k2:]) - med(p[:k2]) > max(0.15, 2.5 * lsig))
-        k3 = max(2, (nA - ch[d0][0]) // 4)
+        q = ya[ch[d0][0]:]
+        n2 = len(q)
+        if n2 >= 4:
+            mt = sum(ta[ch[d0][0]:]) / n2
+            my = sum(q) / n2
+            sxx = sum((x - mt) ** 2 for x in ta[ch[d0][0]:])
+            sxy = sum((ta[ch[d0][0] + i] - mt) * (q[i] - my) for i in range(n2))
+            res = [q[i] - my - sxy / sxx * (ta[ch[d0][0] + i] - mt) for i in range(n2)] if sxx > 0 else [0.0]
+            sres = math.sqrt(sum(x * x for x in res) / max(1, n2 - 2))
+            tstat = sxy / sxx / (sres / math.sqrt(sxx)) if sres > 0 and sxx > 0 else 0.0
+        else:
+            tstat = 0.0
+        rise = (len(p) >= 3 and p[-1] >= max(p) - 0.15
+                and med(p[-k2:]) - med(p[:k2]) > max(0.12, 2.5 * lsig)
+                and tstat > 2.5)
+        start = max(0, ch[max(0, d0 - 2)][0] - 1)
         if rise:
-            base = a
-            d_tot = med(ya[-k3:]) - base
-            thr_o = base + max(0.18, 0.12 * d_tot)
-            for k in range(max(0, ch[max(0, d0 - 2)][0] - 1), nA - 4):
-                if med(ya[k:k + 5]) > thr_o:
+            thr = base + max(0.10, 1.2 * spre, 0.08 * (med(ya[-max(3, nA // 6):]) - base))
+            for k in range(start, nA - 4):
+                if med(ya[k:k + 5]) > thr:
                     return 'sustained_rise', ta[k]
-        thr_o = a + max(0.25 * dd, 2.5 * sig, 0.08)
-        for k in range(max(0, ch[max(0, d0 - 2)][0] - 1), nA - 2):
-            if med(ya[k:k + 3]) > thr_o:
+        dd = med(p) - base
+        thr = base + max(0.25 * dd, 2.5 * sig, 0.08)
+        for k in range(start, nA - 2):
+            if med(ya[k:k + 3]) > thr:
                 return 'step_stable', ta[k]
 
     # rule C: a clear upward departure only at the very end
     if nA >= 10:
-        base = med(ya[:-5])
-        marg = max(0.25, 3.0 * sig)
+        base_c = med(ya[:-5])
+        marg_c = max(0.25, 3.0 * sig)
         k = 0
-        while k < nA - 2 and ya[nA - 1 - k] > base + marg:
+        while k < nA - 2 and ya[nA - 1 - k] > base_c + marg_c:
             k += 1
         if 2 <= k <= 5 and ta[-1] - 0.5 * (ta[nA - k - 1] + ta[nA - k]) < 7.0:
-            if med(ya[nA - k:]) - base >= marg and ya[-1] > ya[nA - k] - 0.5 * marg:
+            if med(ya[nA - k:]) - base_c >= marg_c and ya[-1] > ya[nA - k] - 0.5 * marg_c:
                 return 'insufficient_data', None
     return 'no_change', None
 
